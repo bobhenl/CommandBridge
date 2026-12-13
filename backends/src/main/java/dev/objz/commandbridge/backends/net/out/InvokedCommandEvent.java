@@ -25,7 +25,7 @@ public final class InvokedCommandEvent extends OutboundHandler<InvokedCommandCon
 
     @Override
     public SendOperation accept(InvokedCommandContext ctx) {
-        SenderContext senderCtx = mapSender(ctx.sender);
+        SenderContext senderCtx = mapSender(ctx.sender, ctx.commandName);
 
         List<InvokedCommand.TypedArgument> typedArgs = new ArrayList<>();
         CommandStub stub = ctx.stub;
@@ -54,14 +54,16 @@ public final class InvokedCommandEvent extends OutboundHandler<InvokedCommandCon
         return op;
     }
 
-    private SenderContext mapSender(Object sender) {
+    private SenderContext mapSender(Object sender, String commandName) {
         if (sender == null) {
             return new SenderContext.Other("null");
         }
 
         SenderContext.Player player = asPlayerSender(sender);
         if (player != null) {
-            return player;
+            String permission = "commandbridge.command." + commandName;
+            return new SenderContext.Player(player.name(), player.uuid(),
+                    hasPermission(sender, permission) ? java.util.Set.of(permission) : java.util.Set.of());
         }
 
         if (isConsoleSender(sender)) {
@@ -74,6 +76,14 @@ public final class InvokedCommandEvent extends OutboundHandler<InvokedCommandCon
         }
 
         return new SenderContext.Other(sender.getClass().getSimpleName());
+    }
+
+    private boolean hasPermission(Object sender, String permission) {
+        try {
+            return Boolean.TRUE.equals(sender.getClass().getMethod("hasPermission", String.class).invoke(sender, permission));
+        } catch (ReflectiveOperationException e) {
+            return false;
+        }
     }
 
     private SenderContext.Player asPlayerSender(Object sender) {

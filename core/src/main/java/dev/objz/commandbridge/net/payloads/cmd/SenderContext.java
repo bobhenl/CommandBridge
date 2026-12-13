@@ -17,7 +17,14 @@ public sealed interface SenderContext permits
         SenderContext.Player, SenderContext.Console, SenderContext.Block, SenderContext.Other {
 
     @JsonTypeName("PLAYER")
-    record Player(String name, String uuid) implements SenderContext {
+    record Player(String name, String uuid, java.util.Set<String> permissions) implements SenderContext {
+        public Player {
+            permissions = permissions == null ? java.util.Set.of() : java.util.Set.copyOf(permissions);
+        }
+
+        public Player(String name, String uuid) {
+            this(name, uuid, java.util.Set.of());
+        }
     }
 
     @JsonTypeName("CONSOLE")

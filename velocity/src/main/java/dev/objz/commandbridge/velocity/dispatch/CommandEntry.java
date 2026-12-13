@@ -10,6 +10,8 @@ import dev.objz.commandbridge.net.OutNode;
 import dev.objz.commandbridge.net.payloads.cmd.CommandStub;
 import dev.objz.commandbridge.net.payloads.cmd.InvokedCommand;
 import dev.objz.commandbridge.net.payloads.cmd.SenderContext;
+import dev.objz.commandbridge.scripting.model.enums.Location;
+import dev.objz.commandbridge.security.AuthStatus;
 import dev.objz.commandbridge.scripting.model.Script;
 import dev.objz.commandbridge.scripting.model.records.mapping.ArgMapping;
 import dev.objz.commandbridge.scripting.model.records.mapping.CmdMapping;
@@ -53,6 +55,7 @@ public final class CommandEntry {
     private final CommandDispatcher dispatcher;
     private final CooldownManager cooldowns;
     private final PlayerTracker playerTracker;
+    private final SessionHub sessions;
     private final UserCache userCache;
     private final List<Pipeline> pipelineStages;
     private final PlatformFeatures platformFeatures;
@@ -74,6 +77,7 @@ public final class CommandEntry {
         this.proxy = Objects.requireNonNull(proxy);
         this.plugin = Objects.requireNonNull(plugin);
         this.playerTracker = Objects.requireNonNull(playerTracker);
+        this.sessions = Objects.requireNonNull(sessions);
         this.userCache = Objects.requireNonNull(userCache);
         this.platformFeatures = Objects.requireNonNull(platformFeatures);
 
@@ -102,7 +106,7 @@ public final class CommandEntry {
     }
 
     public void execute(InvokedCommand invoked, ClientSession originSession) {
-        resolveSource(invoked.sender())
+        resolveSource(invoked.sender(), originSession)
                 .ifPresentOrElse(
                         source -> runPipeline(
                                 createInitialContext(invoked, originSession, source)),
@@ -296,16 +300,40 @@ public final class CommandEntry {
 
     private ExecutionContext createInitialContext(InvokedCommand invoked, ClientSession session,
             CommandSource source) {
-        UUID playerUuid = source instanceof Player p ? p.getUniqueId() : null;
+        UUID playerUuid = source instanceof Player p ? p.getUniqueId()
+                : source instanceof RemotePlayerSource r ? UUID.fromString(r.player().uuid()) : null;
         return new ExecutionContext(invoked, session, source, playerUuid, null, Map.of(), null, -1);
     }
 
-    private Optional<CommandSource> resolveSource(SenderContext sender) {
+    private Optional<String> owningProxy(UUID player) {
+        for (ClientSession s : sessions.authenticated()) {
+            if (s.location() == Location.VELOCITY && playerTracker.isPlayerOn(player, s.id())) {
+                return Optional.of(s.id());
+            }
+        }
+        return Optional.empty();
+    }
+
+    private Optional<CommandSource> resolveSource(SenderContext sender, ClientSession originSession) {
         return switch (sender) {
             case SenderContext.Player p -> {
                 try {
                     UUID u = UUID.fromString(p.uuid());
-                    yield proxy.getPlayer(u).map(pl -> (CommandSource) pl);
+                    Optional<CommandSource> local = proxy.getPlayer(u).map(pl -> (CommandSource) pl);
+                    if (local.isPresent()) {
+                        yield local;
+                    }
+                    // Invoked on a backend by a player who joined through another proxy.
+                    if (originSession != null && originSession.status() == AuthStatus.AUTH_OK
+                            && originSession.location() == Location.BACKEND
+                            && playerTracker.isPlayerOn(u, originSession.id())) {
+                        Optional<String> owner = owningProxy(u);
+                        if (owner.isPresent()) {
+                            yield Optional.of(new RemotePlayerSource(p, owner.get()));
+                        }
+                    }
+                    Log.debug("Player '{}' is not on this proxy, dropping invoked command", p.name());
+                    yield Optional.empty();
                 } catch (Exception e) {
                     yield Optional.empty();
                 }
