@@ -55,6 +55,7 @@ public final class CommandEntry {
     private final CommandDispatcher dispatcher;
     private final CooldownManager cooldowns;
     private final PlayerTracker playerTracker;
+    private final SessionHub sessions;
     private final UserCache userCache;
     private final List<Pipeline> pipelineStages;
     private final PlatformFeatures platformFeatures;
@@ -76,6 +77,7 @@ public final class CommandEntry {
         this.proxy = Objects.requireNonNull(proxy);
         this.plugin = Objects.requireNonNull(plugin);
         this.playerTracker = Objects.requireNonNull(playerTracker);
+        this.sessions = Objects.requireNonNull(sessions);
         this.userCache = Objects.requireNonNull(userCache);
         this.platformFeatures = Objects.requireNonNull(platformFeatures);
 
@@ -311,6 +313,15 @@ public final class CommandEntry {
         return new ExecutionContext(invoked, session, source, playerUuid, null, Map.of(), null, -1);
     }
 
+    private Optional<String> owningProxy(UUID player) {
+        for (ClientSession s : sessions.authenticated()) {
+            if (s.location() == Location.VELOCITY && playerTracker.isPlayerOn(player, s.id())) {
+                return Optional.of(s.id());
+            }
+        }
+        return Optional.empty();
+    }
+
     private Optional<CommandSource> resolveSource(SenderContext sender, ClientSession originSession) {
         if (sender == null) {
             return Optional.empty();
@@ -327,6 +338,15 @@ public final class CommandEntry {
                             && originSession.location() == Location.VELOCITY
                             && playerTracker.isPlayerOn(u, originSession.id())) {
                         yield Optional.of(new RemotePlayerSource(p, originSession.id()));
+                    }
+                    // Invoked on a backend by a player who joined through another proxy.
+                    if (originSession != null && originSession.status() == AuthStatus.AUTH_OK
+                            && originSession.location() == Location.BACKEND
+                            && playerTracker.isPlayerOn(u, originSession.id())) {
+                        Optional<String> owner = owningProxy(u);
+                        if (owner.isPresent()) {
+                            yield Optional.of(new RemotePlayerSource(p, owner.get()));
+                        }
                     }
                     yield Optional.empty();
                 } catch (Exception e) {

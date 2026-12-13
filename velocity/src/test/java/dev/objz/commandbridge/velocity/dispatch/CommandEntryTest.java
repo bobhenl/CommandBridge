@@ -229,6 +229,36 @@ final class CommandEntryTest {
     }
 
     @Test
+    void backendInvocationByPlayerOnAnotherProxyIsDispatched() throws Exception {
+        enable(script(cmd("heal", null, null, null)));
+        remoteProxy();
+        tracker.addPlayer("survival-1", ALEX);
+        var backend = sessions.findSession("survival-1", Location.BACKEND).orElseThrow();
+
+        entry.execute(remoteInvocation(Set.of("commandbridge.command.give")), backend);
+
+        assertEquals(1, sent.size());
+        assertEquals(ALEX, sent.getFirst().uuid());
+    }
+
+    @Test
+    void backendInvocationNeedsPlayerOnBackendAndOnAProxy() throws Exception {
+        enable(script(cmd("heal", null, null, null)));
+        var backend = sessions.findSession("survival-1", Location.BACKEND).orElseThrow();
+        var invoked = remoteInvocation(Set.of("commandbridge.command.give"));
+
+        tracker.addPlayer("survival-1", ALEX);
+        entry.execute(invoked, backend);
+        tracker.removePlayer("survival-1", ALEX);
+        remoteProxy();
+        entry.execute(invoked, backend);
+        tracker.addPlayer("survival-1", ALEX);
+        entry.execute(remoteInvocation(Set.of()), backend);
+
+        assertTrue(sent.isEmpty());
+    }
+
+    @Test
     void remotePermissionAssertionsCannotOverrideALocalPlayersPermissions() throws Exception {
         enable(script(cmd("op Alex", null, null, null)));
         proxy.addPlayer(ALEX, "Alex");
